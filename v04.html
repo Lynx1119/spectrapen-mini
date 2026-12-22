@@ -17,7 +17,7 @@ button:active{transform:translateY(1px)}small{display:block;font-family:inherit;
 #cards div{background:#eff6f4;border-radius:10px;padding:10px}
 #cards b{font:600 22px system-ui;letter-spacing:-.7px}#cards small{font-size:12px}
 [hidden]{display:none!important}nav button{font-size:14px;padding:6px;min-width:80px}
-#manual{padding:12px}#history select{width:100%}#spec{padding:7px}#state{font-size:13px}
+#manual{padding:16px;scroll-margin-top:76px}#manual a{padding:10px 0;font-weight:600}#manual hr{border:0;border-top:1px solid #dce7e4;margin:15px 0}#manual button:not(#dismiss){width:100%;margin:10px 0}#dismiss{flex:0 0 75px}#expMsg{margin:8px 0}#raw{height:110px;font-size:16px}#history select{width:100%}#spec{padding:7px}#state{font-size:13px}
 #meter{padding:10px;background:#e1efeb;border-radius:12px}#bar{display:block}
 </style>
 <header><div><small>SPECTRAPEN MINI / 0.4</small><h1>Spectrum Lab</h1></div><span class=mono id=status>Offline</span></header>
@@ -48,7 +48,7 @@ button:active{transform:translateY(1px)}small{display:block;font-family:inherit;
 <section><h2>Photon flux</h2><small>µmol/m²/s · Integrated on the native wavelength axis</small><div id=cards></div>
 <div class=pair><label>From · nm<input type=number id=lo value=730 min=100 max=1500 step=any></label><label>To · nm<input type=number id=hi value=740 min=100 max=1500 step=any></label></div>
 <small id=bands></small></section>
-<section><h2>Export spectra</h2><button class=primary id=exportGrid>Download CSV</button><small id=gridNote></small></section></main>
+<section><h2>Export spectra</h2><button class=primary id=exportGrid>Export CSV</button><small id=gridNote></small></section></main>
 <main id=pg2 hidden>
 <section><h2>Characterize the dark signal</h2>
 <p>Close the opaque case and keep the phone awake. The first half of each group sets the reference. The rest tests it independently.</p>
@@ -70,7 +70,11 @@ button:active{transform:translateY(1px)}small{display:block;font-family:inherit;
 <details><summary>Replay a v0.3 or v0.4 JSON log</summary><p>Disconnect first. Replaying replaces the current session. Load the APK separately for irradiance estimates.</p><input type=file id=replay></details>
 
 <details><summary>Units and limitations</summary><p>SPEC files contain stored values. The SM110/UVIS profile uses the verified constant 10⁻⁶ gain. Other profiles show counts only. No dark subtraction is repeated on imported measurements. PSI sampling approximates the Windows export. Live calibrated values require a matching device model and are experimental.</p><p>PAR 400–700 nm · ePAR 400–750 nm · R:FR 655–665 divided by 725–735 nm. Signed integrals may include noise. No interpolation across invalid pixels.</p></details></main>
-<div id=manual hidden><button onclick="this.parentElement.hidden=true">Close preview</button><p>Copy if the download did not start.</p><textarea id=raw readonly></textarea><button id=copy>Copy text</button></div>
+<section id=manual hidden><div class=row><h2>Export ready</h2><button id=dismiss>Close</button></div><b id=expTitle></b>
+<button class=primary id=shareFile>Share / Save to Files</button>
+<small id=expHint></small><nav><a id=fileLink download>Download file</a><a id=textLink target=_blank rel=noopener>Open full text</a></nav>
+<hr><label>Copy as text<select id=portion aria-label="Copy range"></select></label><small id=expMsg role=status></small>
+<textarea id=raw readonly aria-label="Export preview"></textarea><button id=copy>Copy full text</button></section>
 <script>
 (()=>{
 'use strict';
@@ -405,7 +409,7 @@ function ui(){
  
  $('status').textContent=busy?'Working…':live?'Ready':spec?'Imported':replay?'Replay':source==='DEMO'?'Demo':'Offline'
 }
-function reset(){spec=null;$('quality').textContent='';$('cal').textContent='Connect to read calibration';$('scale').value='linear';$('overlay').checked=$('norm').checked=false;$('grid').value='native';frames=[];run=0;events=[];plan=[];failed=null;coeff={};source='BLE';replay=false;axis=null;$('covered').checked=false;$('manual').hidden=true;$('bar').value=0;$('state').textContent='Waiting for scan';refresh()}
+function reset(){spec=null;$('quality').textContent='';$('cal').textContent='Connect to read calibration';$('scale').value='linear';$('overlay').checked=$('norm').checked=false;$('grid').value='native';frames=[];run=0;events=[];plan=[];failed=null;coeff={};source='BLE';replay=false;axis=null;$('covered').checked=false;releaseExport();$('bar').value=0;$('state').textContent='Waiting for scan';refresh()}
 function clearOK(){return (!spec&&!frames.length)||source==='DEMO'||confirm('Replace current measurements? Save the log first if needed.')}
 function receive(v){
  const f=active;if(!f)return;
@@ -434,7 +438,7 @@ async function acquire(kind){
  if(dark&&!clearOK())return;
  $('batch').value='';
  if(dark){if($('time').value!=='auto'&&!seq.includes(+$('time').value))$('time').value=seq[0];frames=[];plan=seq.map(ms=>({ms,n}));run=0;failed=null;$('metric').value='sd'}
- $('manual').hidden=true;
+ releaseExport();
  const token=epoch,job=controller={stop:false},batch=++run;busy=true;refresh();
  let done=0,total=n*seq.length;
  $('bar').max=total;$('bar').value=0;
@@ -487,12 +491,53 @@ for(const el of document.querySelectorAll('#times input,#n,#sn,#time,#covered'))
 $('view').onchange=$('metric').onchange=draw;$('method').onchange=refresh;
 $('k').onchange=()=>{$('k').value=threshold();refresh()};window.addEventListener('resize',draw);
 
-function save(ext,s){
- $('manual').hidden=false;$('raw').value=s;
- try{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:ext==='csv'?'text/csv':'application/json'}));a.download='Mini-'+(source==='DEMO'?'demo-':'')+Date.now()+'-'+(ext==='json'?'session':saveKind)+'.'+ext;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}catch(e){log(e.message)}
+let urls=[],parts=[],exportFile;
+function releaseExport(){
+ for(const u of urls)URL.revokeObjectURL(u);
+ urls=[];parts=[];exportFile=null;$('raw').value='';$('manual').hidden=true
 }
-$('copy').onclick=async()=>{let r=$('raw');r.select();r.setSelectionRange(0,r.value.length);try{await navigator.clipboard.writeText(r.value);note('Copied.')}catch{note('Use Select All and Copy in the text box.')}};
-
+function csvParts(s){
+ const [head,...lines]=s.split('\n'),out=[];let part=head,count=0;
+ for(const line of lines){
+ if(count&&(count>=568||part.length+line.length+1>75000)){out.push(part);part=head;count=0}
+ part+='\n'+line;count++
+ }
+ out.push(part);return out
+}
+function preview(){
+ const i=Number($('portion').value)||0,s=parts[i];$('raw').value=s;
+ $('copy').textContent=i?'Copy part '+i:'Copy full text';
+ $('expMsg').textContent=(i?'Part '+i+' of '+(parts.length-1)+' · ':'')+s.length.toLocaleString()+' characters'+(parts.length>1?(i?' · Header included.':' · For chat, copy each smaller part separately.'):'')
+}
+$('portion').onchange=preview;
+$('dismiss').onclick=releaseExport;
+function save(ext,s){
+ releaseExport();
+ const kind=ext==='json'?'session':saveKind,name='Mini-'+source+'-'+Date.now()+'-'+kind+'.'+ext,type=ext==='csv'?'text/csv':'application/json';
+ parts=[s];if(ext==='csv'&&s.length>75000)parts.push(...csvParts(s));
+ $('manual').hidden=false;
+ $('expTitle').textContent=kind+' · '+(ext==='csv'?(s.split('\n').length-1).toLocaleString()+' rows':'JSON')+' · '+new Blob([s]).size.toLocaleString()+' bytes';
+ $('portion').replaceChildren(...parts.map((p,i)=>new Option(i?'Part '+i+' of '+(parts.length-1)+' · '+(p.split('\n').length-1)+' rows':'Full export',i)));
+ $('portion').value='0';$('portion').hidden=parts.length===1;preview();
+ try{
+ const f=new File([s],name,{type});
+ if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[f]})))exportFile=f;
+ if(!exportFile&&navigator.share&&navigator.canShare){const plain=new File([s],name+'.txt',{type:'text/plain'});if(navigator.canShare({files:[plain]}))exportFile=plain}
+ }catch{}
+ $('shareFile').hidden=!exportFile;
+ $('expHint').textContent=exportFile?'Choose Save to Files in the share sheet if available.'+(exportFile.name.endsWith('.txt')?' Remove the added .txt extension after saving.':''):'File sharing unavailable here. Try the download link or open the full text to save it.';
+ for(const [id,mime] of [['fileLink',type],['textLink','text/plain;charset=utf-8']]){
+ const link=$(id);link.hidden=true;
+ try{const url=URL.createObjectURL(new Blob([s],{type:mime}));urls.push(url);link.href=url;link.hidden=false;if(id==='fileLink')link.download=name}catch{}
+ }
+ $('manual').scrollIntoView({block:'start'});
+ if(!exportFile&&!$('fileLink').hidden)try{$('fileLink').click()}catch{}
+}
+$('shareFile').onclick=async()=>{
+ if(!exportFile)return;
+ try{await navigator.share({files:[exportFile]})}catch(e){$('expHint').textContent=e.name==='AbortError'?'Sharing canceled. Your file is still available.':'Sharing failed. Try the download link, open the text or copy the data.'}
+};
+$('copy').onclick=async()=>{let r=$('raw'),value=r.value;r.select();r.setSelectionRange(0,value.length);try{await navigator.clipboard.writeText(value);$('expMsg').textContent='Copied '+value.length.toLocaleString()+' characters. '+($('portion').value==='0'&&parts.length>1?'Long pastes may be truncated. Use separate parts for chat.':'')}catch{$('expMsg').textContent='Use Copy on the selected text.'}};
 let saveKind='raw';
 function csv(data,type){saveKind=type;const keys=Object.keys(data[0]);save('csv',[keys.join(','),...data.map(r=>keys.map(k=>r[k]??'').join(','))].join('\n'))}
 $('csv').onclick=()=>{saveKind='frames';save('csv',['source,run,kind,utc,requested_ms,frame_id,'+Array.from({length:288},(_,i)=>'pixel_'+(i+1)).join(','),...frames.map(f=>[source,f.run,f.kind,f.at,f.ms,f.id,...f.counts].join(','))].join('\n'))};
