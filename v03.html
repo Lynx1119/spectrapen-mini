@@ -16,14 +16,14 @@ summary{font-weight:650;cursor:pointer}button,select,input{font:600 16px system-
 <progress id=bar value=0 max=150></progress><div id=state class=mono>Waiting for scan</div></section>
 <section id=panel><div class=row><h2 id=plotTitle>Noise spectrum</h2><select id=view aria-label="Exposure"></select></div>
 <label>Display<select id=metric><option value=sd>Dark noise · SD</option><option value=bias>Signed dark residual</option><option value=clip>Mean after zero clipping</option><option value=raw>Raw dark mean</option><option value=signal>Sample minus dark</option><option value=snr>Sample SNR</option><option value=irr>Sample · W/m²/nm</option><option value=noiseW>Dark noise · W/m²/nm</option></select></label>
-<canvas id=plot aria-label="Spectrum"></canvas><div id=caption></div><small id=help></small></section>
+<canvas id=plot aria-label="Spectrum"></canvas><div id=extent style="font-size:14px;color:#d4caff"></div><div id=caption></div><small id=help></small></section>
 <section><h2>Dark scan summary</h2><small>Median raw SD across pixels · counts</small><table><thead><tr><th>ms</th><th>Shots</th><th>All</th><th>600–680</th><th>730–800</th></tr></thead><tbody id=stats></tbody></table>
 <p class=gap id=quality></p>
 <label>Processing<select id=method><option value=both>Research · signed, both linearized</option><option value=raw>Research · signed raw counts</option><option value=psi>PSI-style · quadratic, clipped</option></select></label><small id=rule></small></section>
 <section><h2>02 &nbsp; Measure a sample</h2><p>Uncover the sensor. Use an exposure from your completed dark scan.</p><div class=pair><label>Exposure<select id=time><option  value=1>1 ms</option><option selected value=10>10 ms</option><option  value=50>50 ms</option><option  value=100>100 ms</option><option  value=500>500 ms</option></select></label><label>Shots to average<input type=number id=sn min=2 max=200 value=10></label></div>
 <nav><button class=primary id=sample>Capture sample</button></nav>
 <small>Each run is stored separately. The chart shows the latest run for the selected exposure.</small></section>
-<section><h2>03 &nbsp; Save this session</h2><nav><button id=json class=primary>Save log</button><button id=csv>Raw CSV</button><button id=analysis>Results CSV</button></nav>
+<section><h2>03 &nbsp; Save this session</h2><nav><button id=json class=primary>Save log</button><button id=csv>Raw CSV</button><button id=analysis>Results CSV</button></nav><small>Results CSV includes all 288 pixels per exposure time, wavelength (nm) when available, and range_status. Values outside 400–850 nm are unvalidated estimates.</small>
 <small id=exportNote>Save before reconnecting. Partial scans retain completed frames.</small><div id=manual hidden><p>Copy if the download did not start.</p><textarea id=raw readonly></textarea><button id=copy>Copy text</button></div></section>
 <details><summary>Load sensor models · optional</summary><p>Choose the original <a href="https://psi.cz/support/downloads/hd001/spm001/SpectraPen_1_2_7.apk" target="_blank" rel="noopener">PSI 1.2.7 APK</a> from Files. It stays in this tab. No installation or upload.</p><input type=file id=apk><p id=model>Models not loaded</p></details>
 <details><summary>Replay a v0.3 JSON log</summary><p>Disconnect first. Replaying replaces the current session. Load the APK separately for irradiance estimates.</p><input type=file id=replay></details>
@@ -136,14 +136,14 @@ function analyze(){
  const ms=d[0].ms,samples=frames.filter(f=>f.kind==='sample'&&f.ms===ms),batch=samples.at(-1)?.run,s=samples.filter(f=>f.run===batch),q=fit?.(ms),qt=testFit?.(ms),cut=Math.floor(d.length/2);
  for(let i=0;i<288;i++){
  const nm=axis?.[i]??null,r=d.map(f=>f.counts[i]),z=s.map(f=>f.counts[i]);
- const row={ms,pixel:i+1,nm,nDark:r.length,sampleRun:batch??null,nSample:z.length,raw:avg(r),rawSD:sd(r),sd:null,bias:null,clip:null,signal:null,se:null,ci95Half:null,snr:null,threshold:null,above:null,scale:null,noiseW:null,irr:null,photon:null,flag:''};out.push(row);
+ const row={ms,pixel:i+1,nm,range_status:nm==null?'unknown':nm<400?'below_400_unvalidated':nm>850?'above_850_unvalidated':'in_400_850',nDark:r.length,sampleRun:batch??null,nSample:z.length,raw:avg(r),rawSD:sd(r),sd:null,bias:null,clip:null,signal:null,se:null,ci95Half:null,snr:null,threshold:null,above:null,scale:null,noiseW:null,irr:null,photon:null,flag:''};out.push(row);
  if(r.includes(65535)){row.flag='dark full scale';row.rawSD=null;continue}
  const linear=v=>{const den=lin&&c.lin[0]!==0?poly(c.lin,v):1;return den>0&&Number.isFinite(den)?v/den:NaN};
  const a=r.map(linear),b=z.map(linear);
  if(!a.every(Number.isFinite)){row.flag='invalid linearity';continue}
  row.sd=sd(a);
  if(row.sd!=null)row.threshold=threshold()*row.sd;
- if(c&&lin&&model&&nm>=400&&nm<=850){
+ if(c&&lin&&model&&Number.isFinite(nm)){
  const scale=model[i]*c.par*(c.gain[0]===0?1:poly(c.gain,i+1))*10/ms;
  if(scale>0&&Number.isFinite(scale)){row.scale=scale;if(row.sd!=null)row.noiseW=scale*row.sd}else row.flag='invalid gain'
  }
@@ -175,19 +175,24 @@ function refresh(){
 function draw(){
  const key=$('metric').value,p=$('plot'),g=p.getContext('2d'),w=p.clientWidth||320,r=window.devicePixelRatio||1;p.width=w*r;p.height=230*r;g.scale(r,r);
  const pts=rows.filter(a=>a.ms===+$('view').value),valid=pts.filter(a=>Number.isFinite(a[key])),physical=['irr','noiseW'].includes(key),units=physical?'W/m²/nm':key==='snr'?'ratio':'counts';
+ $('extent').textContent=axis?(source==='DEMO'?'Simulated · ':'')+axis[0].toFixed(1)+'–'+axis[287].toFixed(1)+' nm · Violet shading marks wavelengths outside PSI’s 400–850 nm range. Treat these values as unvalidated.':'';
  $('help').textContent='';$('plotTitle').textContent=source==='DEMO'?'Simulation':replay?'Log replay':'Spectrum';
  g.fillStyle='#b2ced0';g.textAlign='center';g.font='11px monospace';
  if(!valid.length){g.fillText('No values to plot',w/2,110);$('caption').textContent=!pts.length?'Start a dark scan or run the demo.':physical?'Requires a model, valid coefficients and matching data.':'Check reference, processing and sample requirements.';return}
  const band=a=>(key==='signal'||key==='irr')&&a.ci95Half!=null?a.ci95Half*(physical?a.scale:1):0;
  const x=a=>a.nm??a.pixel,x0=x(pts[0]),x1=x(pts.at(-1)),lo=Math.min(0,...valid.map(a=>a[key]-band(a))),hi=Math.max(0,...valid.map(a=>a[key]+band(a)))||1e-9;
- const X=v=>64+(v-x0)/(x1-x0)*(w-82),Y=v=>184-(v-lo)/(hi-lo)*165;
- if(axis){g.fillStyle='#f8b55c25';g.fillRect(X(730),19,X(740)-X(730),165)}
- for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;g.fillStyle='#355158';g.fillRect(64,Y(v),w-82,1);g.fillStyle='#b2ced0';g.fillText(Number(v.toPrecision(3)),30,Y(v)+4);const t=x0+(x1-x0)*i/4;g.fillText(Math.round(t),X(t),201)}
- g.fillText(axis?'Wavelength (nm)':'Detector pixel',w/2,223);g.fillStyle='#b2ced0';g.fillRect(64,Y(0),w-82,1);
+ const X=v=>64+(v-x0)/(x1-x0)*(w-90),Y=v=>184-(v-lo)/(hi-lo)*165;
+ if(axis){
+ const shade=(a,b,color)=>{a=Math.max(x0,a);b=Math.min(x1,b);if(b>a){g.fillStyle=color;g.fillRect(X(a),19,X(b)-X(a),165)}};
+ shade(x0,400,'#ac8cff55');shade(850,x1,'#ac8cff55');shade(730,740,'#f8b55c35');
+ g.fillStyle='#dccfff';for(const edge of [400,850])if(edge>x0&&edge<x1){for(let y=19;y<184;y+=7)g.fillRect(X(edge),y,1,4);g.fillText(edge,X(edge),13)}
+ }
+ for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;g.fillStyle='#355158';g.fillRect(64,Y(v),w-90,1);g.fillStyle='#b2ced0';g.fillText(Number(v.toPrecision(3)),30,Y(v)+4);const t=x0+(x1-x0)*i/4;g.fillText(axis&&(i===0||i===4)?t.toFixed(1):Math.round(t),X(t),201)}
+ g.fillText(axis?'Wavelength (nm)':'Detector pixel',w/2,223);g.fillStyle='#b2ced0';g.fillRect(64,Y(0),w-90,1);
  g.fillStyle='#80e3d04d';for(const a of valid){const b=band(a);if(b)g.fillRect(X(x(a))-1,Y(a[key]+b),Math.max(2,w/250),Y(a[key]-b)-Y(a[key]+b))}
  g.beginPath();let pen=false;for(const a of pts){if(!Number.isFinite(a[key])){pen=false;continue}g[pen?'lineTo':'moveTo'](X(x(a)),Y(a[key]));pen=true}g.strokeStyle='#72e3c7';g.lineWidth=1.6;g.stroke();
  $('caption').textContent=(axis?'730–740 nm median · ':'Median · ')+num(median(valid.filter(a=>!axis||a.nm>=730&&a.nm<=740).map(a=>a[key])))+' '+units;
- $('help').textContent=(axis?'Amber band · 730–740 nm. ':'')+(valid.some(band)?'Shading · approximate 95% interval. ':'')+valid.length+' / 288 pixels'
+ $('help').textContent=(axis?'Amber band · 730–740 nm. ':'')+(valid.some(band)?'Teal shading · approximate 95% interval. ':'')+valid.length+' / 288 pixels'
 }
 
 function disconnect(msg,err=false){
@@ -294,8 +299,9 @@ async function acquire(kind){
 }
 $('scan').onclick=()=>acquire('dark');$('sample').onclick=()=>acquire('sample');
 $('stop').onclick=()=>disconnect('Stopped. Save completed frames before reconnecting.');
+function demoAxis(){return Array.from({length:288},(_,i)=>+(312.6+569.6*i/287).toFixed(6))}
 function demo(){
- if(!clearOK())return;reset();source='DEMO';axis=Array.from({length:288},(_,i)=>370+1.7*i);let seed=83;
+ if(!clearOK())return;reset();source='DEMO';axis=demoAxis();let seed=83;
  function random(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
  plan=times.map(ms=>({ms,n:30}));
  for(const ms of times)for(let j=0;j<40;j++){
@@ -339,7 +345,7 @@ $('replay').onchange=async e=>{
  });
  const cx={};for(let i=1;i<=3;i++){let s=obj.calibrationHex?.[i];if(typeof s==='string'&&s.length<=1024&&/^[a-f0-9]+$/i.test(s)&&s.length%16===0)cx[i]=s}
  reset();source=obj.source;replay=true;frames=loaded;coeff=cx;plan=obj.plan||[];
- if(source==='DEMO')axis=Array.from({length:288},(_,i)=>370+1.7*i);
+ if(source==='DEMO')axis=Array.isArray(obj.axis)&&obj.axis.length===288&&obj.axis.every((v,i,a)=>Number.isFinite(v)&&v>100&&v<1500&&(!i||v>a[i-1]))?obj.axis:demoAxis();
  else if(cx[1])axis=wavelengths(new DataView(Uint8Array.from(cx[1].match(/../g),s=>parseInt(s,16)).buffer));
  if(['raw','both','psi'].includes(obj.processing))$('method').value=obj.processing;
  if(Number.isFinite(obj.sigma)&&obj.sigma>=1&&obj.sigma<=10)$('k').value=obj.sigma;
