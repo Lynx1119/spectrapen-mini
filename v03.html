@@ -230,18 +230,6 @@ async function write(ch,bytes){
  if(ch.writeValueWithResponse&&ch.properties?.write)return limit(ch.writeValueWithResponse(bytes));
  return limit(ch.writeValue(bytes))
 }
-$('shot').onclick=()=>capture(parseInt($('time').value));
-async function capture(ms){
- if(!live||busy)return;
- const token=epoch,buf=new DataView(new ArrayBuffer(4));buf.setUint32(0,Math.round(ms*1000),true);
- busy=true;reset();note('Setting integration time · '+ms+' ms');
- try{
- await write(it,new Uint8Array(buf.buffer));if(epoch!==token)return;
- log('AA02 '+hex(buf));const f=begin(false,ms);note('Waiting for four blocks…');
- f.timer=setTimeout(()=>{if(active===f)disconnect('Incomplete capture. Save the log and reconnect.',true)},10000);
- log('AA04 01');await write(mode,new Uint8Array([1]))
- }catch(e){if(token===epoch&&busy)disconnect('Write failed · '+e.message,true)}
-};
 
 const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
 function ui(){
