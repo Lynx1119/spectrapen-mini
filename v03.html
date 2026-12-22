@@ -1,0 +1,364 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spectrum Lab · Dark scan 0.3</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:820px;padding:22px 14px 60px;background:#eef3f2;color:#163437;font:15px/1.45 system-ui}
+header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1,h2,p{margin:0 0 10px}h1{font-size:29px;letter-spacing:-1.3px}h2{font-size:18px;letter-spacing:-.4px}small,.mono,pre{font:12px/1.55 ui-monospace,monospace}small{color:#486263}section,details{background:white;border:1px solid #d7e3e2;border-radius:18px;padding:16px;margin:12px 0}
+summary{font-weight:650;cursor:pointer}button,select,input{font:600 16px system-ui;max-width:100%;min-height:45px;border:1px solid #d3e1df;border-radius:11px;color:#144746;background:#f0f7f6;padding:9px}button{flex:1;cursor:pointer}button.primary{background:#00675e;color:white;border-color:#00675e}button:disabled{opacity:.45;cursor:default}button#stop:enabled{background:#9d3a20;color:white}nav,.gap,details p{margin-top:12px}label{font-size:13px;font-weight:600;display:block}label select,label input[type=number]{display:block;margin-top:4px;width:100%}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.times{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.times label{flex:1;min-width:73px;background:#eef5f4;border-radius:9px;padding:10px 4px;text-align:center}.times input,.ack input{min-height:0;accent-color:#007069;width:16px;height:16px;vertical-align:middle}progress{width:100%;accent-color:#08796c}#status{background:#d8ebe7;padding:6px 12px;border-radius:18px}#note{overflow-wrap:anywhere}#note.err{color:#a43e24}#panel{background:#102f36;color:white;border:0}#panel small{color:#c1d7db}#panel select{background:#21434a;color:white;border:1px solid #43616a}canvas{display:block;width:100%;height:230px}#caption{color:#88e5d2;font-size:14px}#caption,#state{margin-top:8px}table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #dce8e5;padding:7px 2px}td:first-child,th:first-child{text-align:left}textarea,pre{width:100%;height:180px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}a{color:#00675e}input[type=file]{width:100%;font-size:14px}#plan{display:block;margin:10px 0}#help{display:block;margin-top:10px}.warn{color:#964619;font-size:13px}
+</style>
+<header><div><small>SPECTRAPEN MINI / 0.3</small><h1>Spectrum Lab</h1></div><span class=mono id=status>Offline</span></header>
+<section><b id=device>Instrument</b><p id=note role=status></p><small id=cal>Raw counts available without the APK</small>
+<nav><button class=primary id=connect>Connect</button><button id=demo>Run demo</button></nav></section>
+<section><h2>01 &nbsp; Characterize the dark signal</h2>
+<p>Close the opaque case and keep the phone awake. The first half of each group sets the reference. The rest tests it independently.</p>
+<div class=times id=times><label><input type=checkbox checked value=1>1 ms</label><label><input type=checkbox checked value=10>10 ms</label><label><input type=checkbox checked value=50>50 ms</label><label><input type=checkbox checked value=100>100 ms</label><label><input type=checkbox checked value=500>500 ms</label></div>
+<div class=pair><label>Shots per exposure<input type=number min=10 max=200 value=30 id=n></label><label>Threshold · σ<input id=k type=number min=1 max=10 step=.5 value=3></label></div>
+<small id=plan></small><label class=ack><input type=checkbox id=covered> Sensor fully enclosed</label>
+<nav><button id=scan class=primary>Start dark scan</button><button id=stop>Stop</button></nav>
+<progress id=bar value=0 max=150></progress><div id=state class=mono>Waiting for scan</div></section>
+<section id=panel><div class=row><h2 id=plotTitle>Noise spectrum</h2><select id=view aria-label="Exposure"></select></div>
+<label>Display<select id=metric><option value=sd>Dark noise · SD</option><option value=bias>Signed dark residual</option><option value=clip>Mean after zero clipping</option><option value=raw>Raw dark mean</option><option value=signal>Sample minus dark</option><option value=snr>Sample SNR</option><option value=irr>Sample · W/m²/nm</option><option value=noiseW>Dark noise · W/m²/nm</option></select></label>
+<canvas id=plot aria-label="Spectrum"></canvas><div id=caption></div><small id=help></small></section>
+<section><h2>Dark scan summary</h2><small>Median raw SD across pixels · counts</small><table><thead><tr><th>ms</th><th>Shots</th><th>All</th><th>600–680</th><th>730–800</th></tr></thead><tbody id=stats></tbody></table>
+<p class=gap id=quality></p>
+<label>Processing<select id=method><option value=both>Research · signed, both linearized</option><option value=raw>Research · signed raw counts</option><option value=psi>PSI-style · quadratic, clipped</option></select></label><small id=rule></small></section>
+<section><h2>02 &nbsp; Measure a sample</h2><p>Uncover the sensor. Use an exposure from your completed dark scan.</p><div class=pair><label>Exposure<select id=time><option  value=1>1 ms</option><option selected value=10>10 ms</option><option  value=50>50 ms</option><option  value=100>100 ms</option><option  value=500>500 ms</option></select></label><label>Shots to average<input type=number id=sn min=2 max=200 value=10></label></div>
+<nav><button class=primary id=sample>Capture sample</button></nav>
+<small>Each run is stored separately. The chart shows the latest run for the selected exposure.</small></section>
+<section><h2>03 &nbsp; Save this session</h2><nav><button id=json class=primary>Save log</button><button id=csv>Raw CSV</button><button id=analysis>Results CSV</button></nav>
+<small id=exportNote>Save before reconnecting. Partial scans retain completed frames.</small><div id=manual hidden><p>Copy if the download did not start.</p><textarea id=raw readonly></textarea><button id=copy>Copy text</button></div></section>
+<details><summary>Load sensor models · optional</summary><p>Choose the original <a href="https://psi.cz/support/downloads/hd001/spm001/SpectraPen_1_2_7.apk" target="_blank" rel="noopener">PSI 1.2.7 APK</a> from Files. It stays in this tab. No installation or upload.</p><input type=file id=apk><p id=model>Models not loaded</p></details>
+<details><summary>Replay a v0.3 JSON log</summary><p>Disconnect first. Replaying replaces the current session. Load the APK separately for irradiance estimates.</p><input type=file id=replay></details>
+<details id=diag><summary>Connection log</summary><pre id=log></pre></details>
+<details><summary>How to read the results</summary><p>Dark noise is the sample standard deviation of individual dark shots. Signed dark residual compares the second half with the first. Clipping replaces each negative residual with zero before averaging.</p><p>Research mode uses the full matched dark mean for samples. The shaded band represents an approximate pointwise 95% interval for the difference of independent means. It ignores drift and calibration uncertainty. SNR uses the standard error of that difference. A flag means the signed mean exceeds the selected multiple of dark SD for a single shot. It is not a formal detection limit.</p><p>PSI-style uses your scan times for a quadratic fit and clips each residual. Its cadence differs from Android. Sample SNR and intervals use signed research data only. Measurements at 65535 counts invalidate the affected pixel. Repeat after temperature changes.</p></details>
+<p class=warn>Experimental · Verify exposure and scale against PSI before quantitative use. No smoothing. Requested exposure times are assumed.</p>
+<script>
+(()=>{
+'use strict';
+
+const $=id=>document.getElementById(id), A=n=>'0000aa0'+n+'-6283-4f68-9d00-42997ee6388e', B=n=>'0000bb0'+n+'-c78f-4218-9f5f-4619cc1de175';
+let dev,link,data,it,mode,busy=false,live=false,active=null,last=null,axis=null,events=[],coeff={},epoch=0;
+const api=!!navigator.bluetooth?.requestDevice;
+function log(msg){events.push(new Date().toISOString()+' '+msg);events=events.slice(-100);$('log').textContent=events.join('\n');$('log').scrollTop=1e6}
+function note(msg,err=false){$('note').textContent=msg;$('note').className=err?'err':'';log(msg);if(err)$('diag').open=true}
+function hex(v){return Array.from(new Uint8Array(v.buffer,v.byteOffset,v.byteLength),b=>b.toString(16).padStart(2,'0')).join('')}
+function wavelengths(v){
+ if(!v.byteLength||v.byteLength%8||v.byteLength>128)return null;
+ const a=Array.from({length:v.byteLength/8},(_,i)=>v.getFloat64(i*8,true));
+ const x=Array.from({length:288},(_,i)=>a.reduceRight((r,k)=>r*(i+1)+k,0));
+ return x.every((v,i)=>v>100&&v<1500&&(!i||v>x[i-1]))&&x[0]<470&&x[287]>750?x:null
+}
+// Read just the model table in the verified Android 1.2.7 package. Never execute APK code.
+const verify=(ok,msg)=>{if(!ok)throw Error(msg)};
+async function modelsFromAPK(file){
+ verify(file.size===10387487,'Choose the original SpectraPen 1.2.7 APK.');
+ const buf=await file.arrayBuffer(), v=new DataView(buf);
+ const digest=hex(new DataView(await crypto.subtle.digest('SHA-256',buf)));
+ verify(digest==='0192a24534a513225728eb9b66dcd8f9beade6e2f82266c579e6ac4e91faa0c4','APK differs from the tested version.');
+ const h=5807651,start=h+30+v.getUint16(h+26,true)+v.getUint16(h+28,true);
+ const stream=new Blob([buf.slice(start,start+1554568)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+ const db=new DataView(await new Response(stream).arrayBuffer());
+ verify(db.byteLength===2904064,'Incomplete database.');
+ const rows=new Map(),u=i=>db.getUint8(i),short=i=>db.getUint16(i),long=i=>db.getUint32(i);
+ let p;
+ function variable(){let n=0,b;do{b=u(p++);n=n*128+(b&127)}while(b&128);return n}
+ function cell(k){
+ if(k===8||k===9)return k-8;
+ if(k===7){p+=8;return db.getFloat64(p-8)}
+ verify(k>=1&&k<=6,'Unsupported database cell.');
+ const len=[0,1,2,3,4,6,8][k];let n=db.getInt8(p++);for(let i=1;i<len;i++)n=n*256+u(p++);return n
+ }
+ function page(id){
+ const off=(id-1)*4096,branch=u(off)===5;
+ verify(branch||u(off)===13,'Unexpected table page.');
+ for(let i=0;i<short(off+3);i++){
+ p=off+short(off+(branch?12:8)+2*i);
+ if(branch){page(long(p));continue}
+ const size=variable();variable();const end=p+size,header=p+variable(),types=[];
+ while(p<header)types.push(variable());
+ const row=types.map(cell),key=row.shift();
+ verify(p===end&&row.pop()===288&&row.length===288&&row.every(Number.isFinite),'Invalid model row.');
+ rows.set(key,row)
+ }
+ if(branch)page(long(off+8))
+ }
+ page(2);verify(rows.size===705,'Incomplete model table.');return rows
+}
+const fp=Math.fround, poly=(a,x)=>fp(a.reduce((s,c,k)=>s+c*Math.pow(x,k),0));
+function constants(records){
+ function read(i){
+ const s=records[i];verify(typeof s==='string'&&/^[a-f0-9]+$/i.test(s)&&s.length%16===0&&s.length<=1024,'Need complete BB0'+i+' data.');
+ const v=new DataView(Uint8Array.from(s.match(/../g),x=>parseInt(x,16)).buffer);
+ const a=Array.from({length:v.byteLength/8-(i===3?1:0)},(_,j)=>v.getFloat64(8*j,true));
+ verify(a.length&&a.every(Number.isFinite),'Invalid BB0'+i);return {a,v}
+ }
+ const w=read(1),lin=read(2).a,{a:gain,v}=read(3),k=v.byteLength-8;
+ const par=v.getFloat32(k,true)||1,id=v.getInt32(k+4,true);
+ verify(Number.isFinite(par)&&par>0&&id>0,'Check BB03 metadata.');
+ const nm=wavelengths(w.v);verify(nm,'Invalid wavelength axis.');
+ return {nm,lin,gain,par,id}
+}
+// Orthogonalize a quadratic basis on the actual exposure times in seconds.
+function darkFit(frames){
+ const x=frames.map(f=>f.ms/1000),avg=v=>v.reduce((s,a)=>s+a,0)/v.length;
+ const mu=avg(x),u=x.map(t=>t-mu),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+ const norm=dot(u,u),m2=norm/u.length,beta=dot(u,u.map(v=>v*v))/norm;
+ const q=v=>v*v-m2-beta*v,z=u.map(q),zz=dot(z,z);
+ verify(new Set(x).size>=3&&zz>0,'Dark fit needs three distinct exposure times.');
+ const co=Array.from({length:288},(_,i)=>{const y=frames.map(f=>f.counts[i]);return [avg(y),dot(y,u)/norm,dot(y,z)/zz]});
+ return ms=>{const t=ms/1000-mu;return co.map(([a,b,c])=>fp(a+b*t+c*q(t)))}
+}
+
+let frames=[],models=new Map(),source='BLE',replay=false,run=0,rows=[],controller=null,plan=[],failed=null;
+const times=[1,10,50,100,500],choices=()=>Array.from(document.querySelectorAll('#times input:checked'),el=>+el.value);
+const avg=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+function sd(a){if(a.length<2)return null;const m=avg(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1))}
+function median(a){a=a.filter(Number.isFinite).sort((x,y)=>x-y);return a.length?(a[(a.length-1)>>1]+a[a.length>>1])/2:null}
+const num=x=>Number.isFinite(x)?Number(x.toPrecision(4)).toString():'—';
+function threshold(){const n=+$('k').value;return n>=1&&n<=10?n:3}
+function t95(df){return [0,12.706,4.303,3.182,2.776,2.571,2.447,2.365,2.306,2.262,2.228,2.201,2.179,2.160,2.145,2.131,2.120,2.110,2.101,2.093,2.086,2.080,2.074,2.069,2.064,2.060,2.056,2.052,2.048,2.045,2.042][Math.max(1,Math.floor(df))]|| (df<60?2.042:df<120?2:1.98)}
+function interval(a,b){
+ if(a.length<2||b.length<2)return null;
+ const x=sd(a)**2/a.length,y=sd(b)**2/b.length,se=Math.sqrt(x+y);
+ if(!se)return null;
+ const df=(x+y)**2/(x*x/(a.length-1)+y*y/(b.length-1));
+ return {se,half:se*t95(df)}
+}
+function analyze(){
+ const dark=frames.filter(f=>f.kind==='dark'),groups=times.map(ms=>dark.filter(f=>f.ms===ms)).filter(d=>d.length);
+ let c=null;try{if(source!=='DEMO')c=constants(coeff)}catch{}
+ const model=models.get(c?.id),method=$('method').value,psi=method==='psi',lin=method!=='raw'&&!!c;
+ const ready=groups.filter(d=>d.length>=10),fit=psi&&ready.length>=3?darkFit(ready.flat()):null;
+ const training=d=>d.slice(0,Math.floor(d.length/2)),testFit=fit?darkFit(ready.flatMap(training)):null;
+ $('rule').textContent=psi?(fit?'Fitted to the measured exposure schedule. Negative sample residuals clipped.':'Complete at least three exposures with 10+ dark frames for a quadratic fit.'):(lin?'Linearity correction applied to dark and sample.':'Signed raw counts. No linearity correction.');
+ $('quality').textContent=source==='DEMO'?'Simulated data · illustrative wavelengths only.':(c?'Model '+c.id+(model?' loaded.':' · select the APK for physical units.'):'Calibration unavailable. Counts only.')+(axis?'':' Wavelengths unavailable.');
+ if(!c&&psi)$('rule').textContent='PSI-style requires valid device coefficients and at least three dark exposures. Choose signed raw counts for uncalibrated data.';
+ const out=[];
+ for(const d of groups){
+ const ms=d[0].ms,samples=frames.filter(f=>f.kind==='sample'&&f.ms===ms),batch=samples.at(-1)?.run,s=samples.filter(f=>f.run===batch),q=fit?.(ms),qt=testFit?.(ms),cut=Math.floor(d.length/2);
+ for(let i=0;i<288;i++){
+ const nm=axis?.[i]??null,r=d.map(f=>f.counts[i]),z=s.map(f=>f.counts[i]);
+ const row={ms,pixel:i+1,nm,nDark:r.length,sampleRun:batch??null,nSample:z.length,raw:avg(r),rawSD:sd(r),sd:null,bias:null,clip:null,signal:null,se:null,ci95Half:null,snr:null,threshold:null,above:null,scale:null,noiseW:null,irr:null,photon:null,flag:''};out.push(row);
+ if(r.includes(65535)){row.flag='dark full scale';row.rawSD=null;continue}
+ const linear=v=>{const den=lin&&c.lin[0]!==0?poly(c.lin,v):1;return den>0&&Number.isFinite(den)?v/den:NaN};
+ const a=r.map(linear),b=z.map(linear);
+ if(!a.every(Number.isFinite)){row.flag='invalid linearity';continue}
+ row.sd=sd(a);
+ if(row.sd!=null)row.threshold=threshold()*row.sd;
+ if(c&&lin&&model&&nm>=400&&nm<=850){
+ const scale=model[i]*c.par*(c.gain[0]===0?1:poly(c.gain,i+1))*10/ms;
+ if(scale>0&&Number.isFinite(scale)){row.scale=scale;if(row.sd!=null)row.noiseW=scale*row.sd}else row.flag='invalid gain'
+ }
+ if(r.length<10){row.flag='partial dark';continue}
+ if(psi&&(!fit||!c)){row.flag='need fit and calibration';continue}
+ if(psi&&ready.some(g=>g.some(f=>f.counts[i]===65535))){row.flag='full scale in fit';continue}
+ const residual=a.slice(cut).map(x=>x-(psi?qt[i]:avg(a.slice(0,cut))));
+ row.bias=avg(residual);row.clip=avg(residual.map(x=>Math.max(0,x)));
+ if(!b.length)continue;
+ if(z.includes(65535)||!b.every(Number.isFinite)){row.flag='invalid sample';continue}
+ row.signal=psi?avg(b.map(x=>Math.max(0,x-q[i]))):avg(b)-avg(a);
+ const ci=!psi&&interval(b,a);
+ if(ci){row.se=ci.se;row.ci95Half=ci.half;row.snr=row.signal/ci.se}
+ if(!psi&&row.sd>0)row.above=Number(row.signal>row.threshold);
+ if(row.scale!=null){row.irr=row.signal*row.scale;row.photon=row.irr*nm/119.62655145468146}
+ }
+ }
+ return out
+}
+function refresh(){
+ rows=analyze();const available=times.filter(ms=>rows.some(r=>r.ms===ms)),old=+$('view').value;
+ $('view').replaceChildren(...available.map(t=>new Option(t+' ms',t)));
+ if(available.length)$('view').value=available.includes(old)?old:available[0];
+ $('stats').innerHTML=available.map(ms=>{const group=rows.filter(r=>r.ms===ms),med=(a,b)=>num(median(group.filter(r=>!a||r.nm>=a&&r.nm<=b).map(r=>r.rawSD)));return '<tr><td>'+ms+'</td><td>'+group[0].nDark+'</td><td>'+med()+'</td><td>'+med(600,680)+'</td><td>'+med(730,800)+'</td></tr>'}).join('');
+
+ if(rows.some(r=>r.flag))$('quality').textContent+=' Some results withheld. See flags in Results CSV.';
+ draw();ui()
+}
+function draw(){
+ const key=$('metric').value,p=$('plot'),g=p.getContext('2d'),w=p.clientWidth||320,r=window.devicePixelRatio||1;p.width=w*r;p.height=230*r;g.scale(r,r);
+ const pts=rows.filter(a=>a.ms===+$('view').value),valid=pts.filter(a=>Number.isFinite(a[key])),physical=['irr','noiseW'].includes(key),units=physical?'W/m²/nm':key==='snr'?'ratio':'counts';
+ $('help').textContent='';$('plotTitle').textContent=source==='DEMO'?'Simulation':replay?'Log replay':'Spectrum';
+ g.fillStyle='#b2ced0';g.textAlign='center';g.font='11px monospace';
+ if(!valid.length){g.fillText('No values to plot',w/2,110);$('caption').textContent=!pts.length?'Start a dark scan or run the demo.':physical?'Requires a model, valid coefficients and matching data.':'Check reference, processing and sample requirements.';return}
+ const band=a=>(key==='signal'||key==='irr')&&a.ci95Half!=null?a.ci95Half*(physical?a.scale:1):0;
+ const x=a=>a.nm??a.pixel,x0=x(pts[0]),x1=x(pts.at(-1)),lo=Math.min(0,...valid.map(a=>a[key]-band(a))),hi=Math.max(0,...valid.map(a=>a[key]+band(a)))||1e-9;
+ const X=v=>64+(v-x0)/(x1-x0)*(w-82),Y=v=>184-(v-lo)/(hi-lo)*165;
+ if(axis){g.fillStyle='#f8b55c25';g.fillRect(X(730),19,X(740)-X(730),165)}
+ for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;g.fillStyle='#355158';g.fillRect(64,Y(v),w-82,1);g.fillStyle='#b2ced0';g.fillText(Number(v.toPrecision(3)),30,Y(v)+4);const t=x0+(x1-x0)*i/4;g.fillText(Math.round(t),X(t),201)}
+ g.fillText(axis?'Wavelength (nm)':'Detector pixel',w/2,223);g.fillStyle='#b2ced0';g.fillRect(64,Y(0),w-82,1);
+ g.fillStyle='#80e3d04d';for(const a of valid){const b=band(a);if(b)g.fillRect(X(x(a))-1,Y(a[key]+b),Math.max(2,w/250),Y(a[key]-b)-Y(a[key]+b))}
+ g.beginPath();let pen=false;for(const a of pts){if(!Number.isFinite(a[key])){pen=false;continue}g[pen?'lineTo':'moveTo'](X(x(a)),Y(a[key]));pen=true}g.strokeStyle='#72e3c7';g.lineWidth=1.6;g.stroke();
+ $('caption').textContent=(axis?'730–740 nm median · ':'Median · ')+num(median(valid.filter(a=>!axis||a.nm>=730&&a.nm<=740).map(a=>a[key])))+' '+units;
+ $('help').textContent=(axis?'Amber band · 730–740 nm. ':'')+(valid.some(band)?'Shading · approximate 95% interval. ':'')+valid.length+' / 288 pixels'
+}
+
+function disconnect(msg,err=false){
+ if(controller){controller.stop=true;$('state').textContent='Interrupted · '+frames.length+' frames retained'}
+ if(active){failed={id:active.id,blocks:active.next,partialCounts:active.counts};active.reject(Error('Interrupted'));active=null}
+ epoch++;clearTimeout(active?.timer);active=null;busy=live=false;const old=dev;dev=null;
+ if(data)data.removeEventListener('characteristicvaluechanged',notify);
+ data=mode=it=link=null;try{old?.gatt.disconnect()}catch{}
+ $('device').textContent='Instrument';ui();note(msg,err)
+}
+function notify(e){if(e.target===data)receive(e.target.value)}
+function limit(p){return new Promise((ok,no)=>{let t=setTimeout(()=>no(Error('Bluetooth operation timed out')),12000);Promise.resolve(p).then(v=>{clearTimeout(t);ok(v)},e=>{clearTimeout(t);no(e)})})}
+$('connect').onclick=async()=>{
+ if(dev)return disconnect('Disconnected.');
+ if(!clearOK())return;const token=++epoch;busy=true;reset();axis=null;coeff={};$('cal').textContent='Pixel axis · Raw plot';
+ function check(){if(epoch!==token)throw Error('Cancelled')}
+ try{
+ note('Select your SpectraPen mini in the Bluetooth picker.');
+ const d=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[A(0),B(0)]});check();dev=d;ui();
+ d.addEventListener('gattserverdisconnected',()=>{if(token===epoch)disconnect('Disconnected. Reconnect to try again.',true)});
+ $('device').textContent=d.name||'BLE device';note('Checking measurement service…');
+ const server=await limit(d.gatt.connect());check();link=server;
+ const svc=await limit(server.getPrimaryService(A(0)));check();
+ for(let n of [1,2,4]){
+ const c=await limit(svc.getCharacteristic(A(n)));check();
+ log('AA0'+n+' '+['notify','indicate','write','writeWithoutResponse','read'].filter(k=>c.properties?.[k]).join(' '));
+ if(n===1)data=c;else if(n===2)it=c;else mode=c
+ }
+ note('Reading calibration records…');
+ try{const cal=await limit(server.getPrimaryService(B(0)));check();
+ for(let n of [1,2,3]){try{let ch=await limit(cal.getCharacteristic(B(n)));check();let v=await limit(ch.readValue());check();coeff[n]=hex(v);log('BB0'+n+' · '+v.byteLength+' B');if(n===1)axis=wavelengths(v);if(n===3&&v.byteLength>=8&&v.byteLength%8===0){const k=v.byteLength-8;log('BB03 candidate model '+v.getInt32(k+4,true)+' · PAR factor '+v.getFloat32(k,true))}}catch(e){check();log('BB0'+n+' '+e.message)}}
+ }catch(e){check();log('Calibration unavailable · '+e.message)}
+ $('cal').textContent=(axis?'Estimated wavelength from BB01':'Pixel axis')+' · Raw plot';
+ data.addEventListener('characteristicvaluechanged',notify);await limit(data.startNotifications());check();
+ live=true;busy=false;ui();note('Subscribed to AA01. Choose exposures and confirm the sensor is covered.')
+ }catch(e){if(token===epoch)disconnect('Connection failed · '+e.message,true)}
+};
+async function write(ch,bytes){
+ if(ch.properties?.writeWithoutResponse&&!ch.properties.write&&ch.writeValueWithoutResponse)return limit(ch.writeValueWithoutResponse(bytes));
+ if(ch.writeValueWithResponse&&ch.properties?.write)return limit(ch.writeValueWithResponse(bytes));
+ return limit(ch.writeValue(bytes))
+}
+$('shot').onclick=()=>capture(parseInt($('time').value));
+async function capture(ms){
+ if(!live||busy)return;
+ const token=epoch,buf=new DataView(new ArrayBuffer(4));buf.setUint32(0,Math.round(ms*1000),true);
+ busy=true;reset();note('Setting integration time · '+ms+' ms');
+ try{
+ await write(it,new Uint8Array(buf.buffer));if(epoch!==token)return;
+ log('AA02 '+hex(buf));const f=begin(false,ms);note('Waiting for four blocks…');
+ f.timer=setTimeout(()=>{if(active===f)disconnect('Incomplete capture. Save the log and reconnect.',true)},10000);
+ log('AA04 01');await write(mode,new Uint8Array([1]))
+ }catch(e){if(token===epoch&&busy)disconnect('Write failed · '+e.message,true)}
+};
+
+const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
+function ui(){
+ const selected=choices(),n=+$('n').value,total=n*selected.length;
+ $('plan').textContent=total+' shots · '+(selected.reduce((a,b)=>a+b,0)*n/1000).toFixed(1)+' s exposure plus Bluetooth and settling time';
+ $('connect').disabled=!dev&&(busy||!api);$('connect').textContent=dev?'Disconnect':'Connect';
+ $('demo').disabled=busy||!!dev;$('scan').disabled=busy||!live||!$('covered').checked||!selected.length||!Number.isInteger(n)||n<10||n>200;
+ $('sample').disabled=busy||!live||$('covered').checked||frames.filter(f=>f.kind==='dark'&&f.ms===+$('time').value).length<10||!Number.isInteger(+$('sn').value)||+$('sn').value<2||+$('sn').value>200;
+ $('stop').disabled=!controller;$('replay').disabled=busy||!!dev;
+ for(const el of document.querySelectorAll('#times input,#n,#sn,#time,#covered,#method,#k,#apk'))el.disabled=busy;
+ for(const id of ['csv','analysis','json'])$(id).disabled=busy||(!frames.length&&id!=='json');
+ $('status').textContent=busy?'Working…':live?'Ready':replay?'Replay':source==='DEMO'?'Demo':'Offline'
+}
+function reset(){frames=[];run=0;events=[];plan=[];failed=null;coeff={};source='BLE';replay=false;axis=null;$('covered').checked=false;$('manual').hidden=true;$('bar').value=0;$('state').textContent='Waiting for scan';refresh()}
+function clearOK(){return !frames.length||source==='DEMO'||confirm('Replace current measurements? Save the log first if needed.')}
+function receive(v){
+ const f=active;if(!f)return;
+ const fail=msg=>f.reject(Error(msg));
+ if(v.byteLength!==146)return fail('Unexpected notification · '+v.byteLength+' bytes');
+ let id=v.getUint8(0),n=v.getUint8(1);
+ if(n!==f.next||n>3||n&&id!==f.id)return fail('Block order or frame ID mismatch');
+ f.id=id;
+ for(let k=2;k<146;k+=2)f.counts.push(v.getUint16(k,false));
+ if(++f.next===4){active=null;f.resolve({id,counts:f.counts})}
+}
+async function single(ms,token){
+ verify(token===epoch&&live,'Disconnected');
+ const bytes=new DataView(new ArrayBuffer(4));bytes.setUint32(0,ms*1000,true);
+ await write(it,new Uint8Array(bytes.buffer));verify(token===epoch&&live,'Disconnected');
+ let timer;
+ const read=new Promise((resolve,reject)=>{active={resolve,reject,next:0,counts:[],id:null};timer=setTimeout(()=>reject(Error('Timed out receiving spectrum')),12000)});
+ try{const [f]=await Promise.all([read,write(mode,new Uint8Array([1]))]);return f}
+ finally{clearTimeout(timer)}
+}
+async function acquire(kind){
+ if(!live||busy)return;
+ const dark=kind==='dark',seq=dark?choices():[+$('time').value],n=+(dark?$('n'):$('sn')).value;
+ if($(dark?'scan':'sample').disabled)return;
+ if(dark){if(!clearOK())return;if(!seq.includes(+$('time').value))$('time').value=seq[0];frames=[];plan=seq.map(ms=>({ms,n}));run=0;failed=null;$('metric').value='sd'}
+ $('manual').hidden=true;
+ const token=epoch,job=controller={stop:false},batch=++run;busy=true;refresh();
+ let done=0,total=n*seq.length;
+ $('bar').max=total;$('bar').value=0;
+ note(dark?'Keep the case closed until the scan ends.':'Averaging sample shots. Keep the source steady.');
+ try{
+ for(const ms of seq){
+ for(let i=0;i<n;i++){
+ if(job.stop||token!==epoch)return;
+ $('state').textContent=ms+' ms · '+(i+1)+' / '+n+' · '+done+' of '+total+' saved';
+ const result=await single(ms,token);
+ if(job.stop||token!==epoch)return;
+ frames.push({...result,ms,kind,run:batch,at:new Date().toISOString()});$('bar').value=++done;
+ if(i===n-1){$('metric').value=dark?'sd':'signal';refresh();$('view').value=ms;draw()}
+ if(done<total)await pause(200)
+ }
+ }
+ if(token!==epoch)return;
+ $('state').textContent=done+' / '+total+' frames complete';
+ note(dark?'Dark scan complete. Save the log, uncover the sensor and uncheck Sensor fully enclosed.':'Sample complete. Save the log and results.')
+ }catch(e){if(token===epoch)disconnect(e.message+' · Reconnect after saving.',true)}
+ finally{if(controller===job){controller=null;busy=false;refresh()}}
+}
+$('scan').onclick=()=>acquire('dark');$('sample').onclick=()=>acquire('sample');
+$('stop').onclick=()=>disconnect('Stopped. Save completed frames before reconnecting.');
+function demo(){
+ if(!clearOK())return;reset();source='DEMO';axis=Array.from({length:288},(_,i)=>370+1.7*i);let seed=83;
+ function random(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
+ plan=times.map(ms=>({ms,n:30}));
+ for(const ms of times)for(let j=0;j<40;j++){
+ const dark=j<30;
+ const counts=axis.map(nm=>Math.round(300+ms*.04+(random()+random()+random()-1.5)*(6+Math.max(0,nm-720)*.12)+(dark?0:ms*60*Math.exp(-(((nm-660)/14)**2))+ms*.8*Math.exp(-(((nm-735)/12)**2)))));
+ frames.push({kind:dark?'dark':'sample',at:new Date().toISOString(),counts,ms,id:j,run:dark?1:2})
+ }
+ $('metric').value='sd';$('state').textContent='Simulation · 150 covered + 50 illuminated shots';$('bar').value=$('bar').max;
+ refresh();$('view').value=10;draw();note('Synthetic demo with deliberately higher long-wavelength noise. No instrument data.')
+}
+$('demo').onclick=demo;
+for(const el of document.querySelectorAll('#times input,#n,#sn,#time,#covered'))el.oninput=ui;
+$('view').onchange=$('metric').onchange=draw;$('method').onchange=refresh;
+$('k').onchange=()=>{$('k').value=threshold();refresh()};window.addEventListener('resize',draw);
+
+function save(ext,s){
+ $('manual').hidden=false;$('raw').value=s;
+ try{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:ext==='csv'?'text/csv':'application/json'}));a.download='Mini-'+(source==='DEMO'?'demo-':'')+Date.now()+'-'+(ext==='json'?'session':saveKind)+'.'+ext;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}catch(e){log(e.message)}
+}
+$('copy').onclick=async()=>{let r=$('raw');r.select();r.setSelectionRange(0,r.value.length);try{await navigator.clipboard.writeText(r.value);note('Copied.')}catch{note('Use Select All and Copy in the text box.')}};
+
+let saveKind='raw';
+function csv(data,type){saveKind=type;const keys=Object.keys(data[0]);save('csv',[keys.join(','),...data.map(r=>keys.map(k=>r[k]??'').join(','))].join('\n'))}
+$('csv').onclick=()=>{saveKind='frames';save('csv',['source,run,kind,utc,requested_ms,frame_id,'+Array.from({length:288},(_,i)=>'pixel_'+(i+1)).join(','),...frames.map(f=>[source,f.run,f.kind,f.at,f.ms,f.id,...f.counts].join(','))].join('\n'))};
+$('analysis').onclick=()=>csv(rows.map(r=>({source,processing:$('method').value,sigma:threshold(),...r})),'analysis');
+$('json').onclick=()=>save('json',JSON.stringify({version:'0.3',source,plan,frames,calibrationHex:coeff,axis,processing:$('method').value,sigma:threshold(),events,failed}));
+$('apk').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ $('model').textContent='Reading local model data…';models=new Map();refresh();
+ try{models=await modelsFromAPK(f);$('model').textContent=models.size+' models loaded for this tab.'}
+ catch(err){$('model').textContent=err.message+' Try Edge on Windows for replay.'}refresh()
+};
+$('replay').onchange=async e=>{
+ const file=e.target.files[0];if(!file||busy||dev||!clearOK())return;
+ try{
+ verify(file.size<25000000,'Log too large');const obj=JSON.parse(await file.text());if(busy||dev)return;
+ verify(obj.version==='0.3'&&['BLE','DEMO'].includes(obj.source)&&Array.isArray(obj.frames)&&obj.frames.length>0&&obj.frames.length<=6000,'Choose a v0.3 session with data.');
+ const loaded=obj.frames.map(f=>{
+ verify(['dark','sample'].includes(f.kind)&&Number.isInteger(f.run)&&times.includes(f.ms)&&Number.isInteger(f.id)&&f.id>=0&&f.id<=255&&Array.isArray(f.counts)&&f.counts.length===288&&f.counts.every(x=>Number.isInteger(x)&&x>=0&&x<=65535),'Invalid frame');
+ return {ms:f.ms,run:f.run,kind:f.kind,id:f.id,at:new Date(f.at).toISOString(),counts:f.counts}
+ });
+ const cx={};for(let i=1;i<=3;i++){let s=obj.calibrationHex?.[i];if(typeof s==='string'&&s.length<=1024&&/^[a-f0-9]+$/i.test(s)&&s.length%16===0)cx[i]=s}
+ reset();source=obj.source;replay=true;frames=loaded;coeff=cx;plan=obj.plan||[];
+ if(source==='DEMO')axis=Array.from({length:288},(_,i)=>370+1.7*i);
+ else if(cx[1])axis=wavelengths(new DataView(Uint8Array.from(cx[1].match(/../g),s=>parseInt(s,16)).buffer));
+ if(['raw','both','psi'].includes(obj.processing))$('method').value=obj.processing;
+ if(Number.isFinite(obj.sigma)&&obj.sigma>=1&&obj.sigma<=10)$('k').value=obj.sigma;
+ $('state').textContent=frames.length+' saved frames';$('metric').value='sd';refresh();note(source==='DEMO'?'Simulated replay.':'Replaying saved data. Load the APK for model factors.')
+ }catch(err){note(err.message,true)}
+};
+refresh();note(api?'Connect your Mini or try synthetic data.':'Open in Bluefy for Bluetooth. Demo and replay are available here.')
+;
+})();
+</script></html>
