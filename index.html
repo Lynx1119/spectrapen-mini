@@ -1,0 +1,115 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spectrum Lab · Mini</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:22px 15px 50px;max-width:740px;font:15px/1.5 system-ui;color:#192f35;background:#f0f4f3}header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:9px}b,label,summary{font-weight:650}small,#status,pre{font:12px/1.6 ui-monospace,monospace}small{color:#466566}h1{font-size:26px;letter-spacing:-1px;margin:0}section,details{padding:16px;margin:14px 0;border:1px solid #dbe4e1;background:white;border-radius:18px}button,select{font:600 15px system-ui;border:0;background:#e4efed;color:#095a55;min-height:46px;padding:10px;border-radius:12px;cursor:pointer}button{flex:1}button.primary{background:#00665e;color:white}button:disabled{opacity:.43;cursor:default}#status{background:#e4eeec;padding:5px 9px;border-radius:9px}p{margin:8px 0 12px}#note{font-size:14px;overflow-wrap:anywhere}.dark{background:#102f36;color:white;border:none}.dark small{color:#b4cdcb}canvas{display:block;width:100%;height:215px;margin:10px 0}strong{font-size:23px;font-weight:550;display:block}pre,textarea{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:250px;background:#f0f5f4;padding:10px;border-radius:8px;width:100%}textarea{height:150px}summary{cursor:pointer}nav{margin-top:12px}#copy{width:100%}select{font-size:16px}#mode{color:#7de3cd}#note.err{color:#a13b20}li{margin:7px 0}ol{padding-left:19px}
+</style>
+<header><div><small>SPECTRAPEN MINI  /  0.1</small><h1>Spectrum Lab</h1></div><span id=status>Offline</span></header>
+<section><b id=device>Instrument</b><p id=note role=status></p><nav><button id=connect class=primary>Connect</button><button id=demo>Run demo</button></nav></section>
+<section class=dark><div class=row><b>Raw detector counts</b><small id=mode>NO DATA</small></div><canvas id=plot aria-label="Detector counts by pixel"></canvas><div class=row><div><small>Peak counts</small><strong id=peak>—</strong></div><div><small>Peak pixel</small><strong id=pixel>—</strong></div><div><small>Blocks</small><strong id=blocks>0 / 4</strong></div></div></section>
+<section><div class=row><label for=time>Integration time</label><select id=time><option>1 ms</option><option selected>10 ms</option><option>50 ms</option><option>100 ms</option><option>500 ms</option></select></div>
+<nav><button class=primary id=shot disabled>Capture one spectrum</button></nav>
+<p><small id=cal>Pixel axis · No intensity correction</small></p>
+<nav><button id=csv disabled>Save CSV</button><button id=json>Save log</button></nav>
+<div hidden id=manual><p>Copy the text below if downloads are unavailable.</p><textarea id=raw readonly></textarea><button id=copy>Copy text</button></div></section>
+<details id=diag><summary>Connection log</summary><pre id=log></pre></details>
+<details><summary>Lab checklist</summary><ol><li>Open this page in Bluefy on iPhone. Enable Bluetooth, disconnect other phones and wake the Mini.</li><li>Connect and choose only your Mini. The page reads available coefficients and subscribes to data. No measurement starts until you tap Capture.</li><li>Try 10 ms under steady room light, then repeat with the sensor covered in its opaque case. Save each CSV before the next shot. Compare peak counts at the same exposure.</li><li>Save the log before leaving. It contains the last few raw transfers and calibration data. If a capture fails, reconnect before retrying.</li></ol><small>Experimental reader · No irradiance or PPFD. The covered shot is a comparison, not a dark calibration. Data stays in this tab until exported. Demo uses synthetic packets.</small></details>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), A=n=>'0000aa0'+n+'-6283-4f68-9d00-42997ee6388e', B=n=>'0000bb0'+n+'-c78f-4218-9f5f-4619cc1de175';
+let dev,link,data,it,mode,busy=false,live=false,active=null,last=null,axis=null,history=[],events=[],coeff={},epoch=0;
+const api=!!navigator.bluetooth?.requestDevice;
+function log(msg){events.push(new Date().toISOString()+' '+msg);events=events.slice(-100);$('log').textContent=events.join('\n');$('log').scrollTop=1e6}
+function note(msg,err=false){$('note').textContent=msg;$('note').className=err?'err':'';log(msg);if(err)$('diag').open=true}
+function ui(){ $('connect').textContent=dev?'Disconnect':'Connect';$('connect').disabled=!dev&&(busy||!api);$('demo').disabled=!!dev||busy;$('shot').disabled=!live||busy;$('time').disabled=busy;$('csv').disabled=!last;$('status').textContent=busy?'Working…':live?'Ready':last?.demo?'Demo':dev?'Linked':'Offline'}
+function draw(){
+ const c=$('plot'),w=c.clientWidth||320,h=215,r=window.devicePixelRatio||1;c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);g.font='11px monospace';g.fillStyle='#aac5c6';
+ const y=last?.counts,top=y?Math.max(1,Math.ceil(Math.max(...y)*1.08)):65535;
+ for(let i=0;i<=4;i++){let t=16+i*40;g.fillText(Math.round(top*(4-i)/4),0,t+3);g.fillStyle='#315056';g.fillRect(42,t,w-52,1);g.fillStyle='#aac5c6'}
+ const x=i=>42+(w-55)*i/287;g.textAlign='center';
+ for(let i of [0,71,143,215,287])g.fillText(last?.nm?Math.round(last.nm[i]):i+1,x(i),193);
+ g.fillText(last?.nm?'Estimated wavelength (nm)':'Detector pixel',w/2,213);
+ if(y){g.beginPath();y.forEach((v,i)=>g.lineTo(x(i),176-160*v/top));g.strokeStyle='#6de5c8';g.lineWidth=2;g.stroke();g.lineTo(x(287),176);g.lineTo(42,176);g.closePath();g.fillStyle='#63ddbe25';g.fill()}
+ else g.fillText('Waiting for a spectrum',w/2+18,85);
+ $('peak').textContent=y?Math.max(...y):'—';$('pixel').textContent=y?y.indexOf(Math.max(...y))+1:'—';$('mode').textContent=last?(last.demo?'SIMULATED':'RAW · '+last.ms+' ms'):'NO DATA';
+}
+function reset(){last=null;$('blocks').textContent='0 / 4';$('manual').hidden=true;draw();ui()}
+function hex(v){return Array.from(new Uint8Array(v.buffer,v.byteOffset,v.byteLength),b=>b.toString(16).padStart(2,'0')).join('')}
+function wavelengths(v){
+ if(!v.byteLength||v.byteLength%8||v.byteLength>128)return null;
+ const a=Array.from({length:v.byteLength/8},(_,i)=>v.getFloat64(i*8,true));
+ const x=Array.from({length:288},(_,i)=>a.reduceRight((r,k)=>r*(i+1)+k,0));
+ return x.every((v,i)=>v>100&&v<1500&&(!i||v>x[i-1]))&&x[0]<470&&x[287]>750?x:null
+}
+function receive(v){
+ const f=active;if(!f)return;
+ if(f.packets.length<12)f.packets.push(hex(v));
+ if(v.byteLength!==146){log('Unexpected length '+v.byteLength+' B');return}
+ let id=v.getUint8(0),n=v.getUint8(1);log('Frame '+id+' · block '+n+' · 146 B');
+ if(n>3)return;
+ if(!n){$('blocks').textContent='0 / 4';f.id=id;f.next=0;f.counts=[]}
+ if(f.id!==id||n!==f.next){log('Out of sequence. Discarding incomplete frame.');f.id=null;$('blocks').textContent='0 / 4';return}
+ for(let k=2;k<146;k+=2)f.counts.push(v.getUint16(k,false));
+ $('blocks').textContent=++f.next+' / 4';
+ if(f.next===4){clearTimeout(f.timer);active=null;last=f;busy=false;draw();ui();note(f.demo?'Demo complete. These 288 counts are simulated.':'Received 288 raw counts. Save CSV before the next capture.')}
+}
+function begin(demo,ms){
+ reset();busy=true;ui();let f=active={demo,ms,at:new Date().toISOString(),nm:demo?null:axis,packets:[],next:0,id:null,counts:[]};history.push(f);history=history.slice(-6);return f
+}
+$('demo').onclick=()=>{const f=begin(true,10);for(let i=0;i<4;i++){let v=new DataView(new ArrayBuffer(146));v.setUint8(0,7);v.setUint8(1,i);for(let j=0;j<72;j++){let p=i*72+j;v.setUint16(2+j*2,350+14000*Math.exp(-(((p-48)/12)**2))+31000*Math.exp(-(((p-168)/27)**2))+120*Math.sin(p),false)}receive(v)}};
+function disconnect(msg,err=false){
+ epoch++;clearTimeout(active?.timer);active=null;busy=live=false;const old=dev;dev=null;
+ if(data)data.removeEventListener('characteristicvaluechanged',notify);
+ data=mode=it=link=null;try{old?.gatt.disconnect()}catch{}
+ $('device').textContent='Instrument';ui();note(msg,err)
+}
+function notify(e){if(e.target===data)receive(e.target.value)}
+function limit(p){return new Promise((ok,no)=>{let t=setTimeout(()=>no(Error('Bluetooth operation timed out')),12000);Promise.resolve(p).then(v=>{clearTimeout(t);ok(v)},e=>{clearTimeout(t);no(e)})})}
+$('connect').onclick=async()=>{
+ if(dev)return disconnect('Disconnected.');
+ const token=++epoch;busy=true;reset();history=[];axis=null;coeff={};$('cal').textContent='Pixel axis · No intensity correction';
+ function check(){if(epoch!==token)throw Error('Cancelled')}
+ try{
+ note('Select your SpectraPen mini in the Bluetooth picker.');
+ const d=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[A(0),B(0)]});check();dev=d;ui();
+ d.addEventListener('gattserverdisconnected',()=>{if(token===epoch)disconnect('Disconnected. Reconnect to try again.',true)});
+ $('device').textContent=d.name||'BLE device';note('Checking measurement service…');
+ const server=await limit(d.gatt.connect());check();link=server;
+ const svc=await limit(server.getPrimaryService(A(0)));check();
+ for(let n of [1,2,4]){
+ const c=await limit(svc.getCharacteristic(A(n)));check();
+ log('AA0'+n+' '+['notify','indicate','write','writeWithoutResponse','read'].filter(k=>c.properties?.[k]).join(' '));
+ if(n===1)data=c;else if(n===2)it=c;else mode=c
+ }
+ note('Reading calibration records…');
+ try{const cal=await limit(server.getPrimaryService(B(0)));check();
+ for(let n of [1,2,3]){try{let ch=await limit(cal.getCharacteristic(B(n)));check();let v=await limit(ch.readValue());check();coeff[n]=hex(v);log('BB0'+n+' · '+v.byteLength+' B');if(n===1)axis=wavelengths(v);if(n===3&&v.byteLength>=8&&v.byteLength%8===0){const k=v.byteLength-8;log('BB03 candidate model '+v.getInt32(k+4,true)+' · PAR factor '+v.getFloat32(k,true))}}catch(e){check();log('BB0'+n+' '+e.message)}}
+ }catch(e){check();log('Calibration unavailable · '+e.message)}
+ $('cal').textContent=(axis?'Estimated wavelength from BB01':'Pixel axis')+' · No intensity correction';
+ data.addEventListener('characteristicvaluechanged',notify);await limit(data.startNotifications());check();
+ live=true;busy=false;ui();note('Subscribed to AA01. Ready for a single shot.')
+ }catch(e){if(token===epoch)disconnect('Connection failed · '+e.message,true)}
+};
+async function write(ch,bytes){
+ if(ch.properties?.writeWithoutResponse&&!ch.properties.write&&ch.writeValueWithoutResponse)return limit(ch.writeValueWithoutResponse(bytes));
+ if(ch.writeValueWithResponse&&ch.properties?.write)return limit(ch.writeValueWithResponse(bytes));
+ return limit(ch.writeValue(bytes))
+}
+$('shot').onclick=async()=>{
+ if(!live||busy)return;
+ const ms=parseInt($('time').value),token=epoch,buf=new DataView(new ArrayBuffer(4));buf.setUint32(0,ms*1000,true);
+ busy=true;reset();note('Setting integration time · '+ms+' ms');
+ try{
+ await write(it,new Uint8Array(buf.buffer));if(epoch!==token)return;
+ log('AA02 '+hex(buf));const f=begin(false,ms);note('Waiting for four blocks…');
+ f.timer=setTimeout(()=>{if(active===f)disconnect('Incomplete capture. Save the log and reconnect.',true)},10000);
+ log('AA04 01');await write(mode,new Uint8Array([1]))
+ }catch(e){if(token===epoch&&busy)disconnect('Write failed · '+e.message,true)}
+};
+function save(ext,s){
+ $('manual').hidden=false;$('raw').value=s;
+ try{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:ext==='csv'?'text/csv':'application/json'}));a.download='Mini-'+(last?.demo?'demo-':'')+Date.now()+'.'+ext;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}catch(e){log(e.message)}
+}
+$('copy').onclick=async()=>{let r=$('raw');r.select();r.setSelectionRange(0,r.value.length);try{await navigator.clipboard.writeText(r.value);note('Copied.')}catch{note('Use Select All and Copy in the text box.')}};
+$('csv').onclick=()=>save('csv','source,utc,requested_ms,frame,pixel,estimated_nm,raw_counts\n'+last.counts.map((v,i)=>[last.demo?'DEMO':'BLE',last.at,last.ms,last.id,i+1,last.nm?.[i]??'',v].join(',')).join('\n'));
+$('json').onclick=()=>save('json',JSON.stringify({version:'0.1',api,secure:window.isSecureContext,events,calibrationHex:coeff,history},(k,v)=>k==='timer'?undefined:v,2));
+window.addEventListener('resize',draw);draw();ui();note(api?'Choose your Mini or try simulated data.':'Web Bluetooth unavailable here. Open in Bluefy on iPhone or Chrome / Edge on Windows. Demo still works.',false)
+</script></html>
