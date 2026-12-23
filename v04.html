@@ -26,6 +26,12 @@ button:active{transform:translateY(1px)}small{display:block;font-family:inherit;
 <div id=meter><progress id=bar value=0 max=150></progress><div class=row><span id=state>Waiting for scan</span><button id=stop style="flex:0 0 78px">Stop</button></div></div>
 <main id=pg0>
 <section><b id=device>Instrument</b><p id=note role=status></p><small id=cal>Raw counts available without the APK</small>
+<label class=gap>Bluetooth search<select id=picker>
+<option value=mini>SpectraPen · name or service</option>
+<option value=service>PSI services · include unnamed</option>
+<option value=name>SpectraPen name only</option>
+<option value=all>All Bluetooth devices</option>
+</select></label><small id=searchHelp>Power on the Mini and disconnect other readers. If the list is empty, try another search mode.</small>
 <nav><button class=primary id=connect>Connect</button><button id=demo>Run demo</button></nav></section>
 
 <section><h2>Open a PSI measurement</h2><p>Explore a SpectrapenData2.0 file from Android. Files stay on this device.</p><input type=file id=spec aria-label="Open .spec"><small>Disconnect before importing. For JSON replay and saved sessions, open Files.</small></section>
@@ -358,13 +364,22 @@ function disconnect(msg,err=false){
 }
 function notify(e){if(e.target===data)receive(e.target.value)}
 function limit(p){return new Promise((ok,no)=>{let t=setTimeout(()=>no(Error('Bluetooth operation timed out')),12000);Promise.resolve(p).then(v=>{clearTimeout(t);ok(v)},e=>{clearTimeout(t);no(e)})})}
+function pickerOptions(kind){
+ const optionalServices=[A(0),B(0)];
+ if(kind==='all')return {acceptAllDevices:true,optionalServices};
+ const services=optionalServices.map(s=>({services:[s]}));
+ const names=['SpectraPen','Spectrapen','SPECTRAPEN','spectrapen','PSI Spectra','PSI SPECTRA','PSI spectrapen','psi spectrapen'].map(namePrefix=>({namePrefix}));
+ return {filters:kind==='service'?services:kind==='name'?names:[...services,...names],optionalServices}
+}
+$('picker').onchange=()=>{$('searchHelp').textContent=({mini:'Matches an advertised SpectraPen name or PSI service. Disconnect other readers first.',service:'Looks for the measurement or calibration service, including devices without names.',name:'Matches a SpectraPen name even when services are hidden.',all:'Use only if filters miss the Mini. Switch it off and on to identify the entry.'})[$('picker').value]};
 $('connect').onclick=async()=>{
  if(dev)return disconnect('Disconnected.');
- if(!clearOK())return;const token=++epoch;busy=true;reset();axis=null;coeff={};$('cal').textContent='Pixel axis · Raw plot';
+ if(!clearOK())return;const token=++epoch;busy=true;ui();
  function check(){if(epoch!==token)throw Error('Cancelled')}
  try{
  note('Select your SpectraPen mini in the Bluetooth picker.');
- const d=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[A(0),B(0)]});check();dev=d;ui();
+ const d=await navigator.bluetooth.requestDevice(pickerOptions($('picker').value));check();dev=d;ui();
+ log('Selected '+(d.name||'unnamed')+' · '+(d.id||'no browser ID'));
  d.addEventListener('gattserverdisconnected',()=>{if(token===epoch)disconnect('Disconnected. Reconnect to try again.',true)});
  $('device').textContent=d.name||'BLE device';note('Checking measurement service…');
  const server=await limit(d.gatt.connect());check();link=server;
@@ -374,14 +389,22 @@ $('connect').onclick=async()=>{
  log('AA0'+n+' '+['notify','indicate','write','writeWithoutResponse','read'].filter(k=>c.properties?.[k]).join(' '));
  if(n===1)data=c;else if(n===2)it=c;else mode=c
  }
+ reset();$('cal').textContent='Pixel axis · Raw plot';
+ log('Measurement service found · '+(d.name||'unnamed')+' · '+(d.id||'no browser ID'));
  note('Reading calibration records…');
  try{const cal=await limit(server.getPrimaryService(B(0)));check();
  for(let n of [1,2,3]){try{let ch=await limit(cal.getCharacteristic(B(n)));check();let v=await limit(ch.readValue());check();coeff[n]=hex(v);log('BB0'+n+' · '+v.byteLength+' B');if(n===1)axis=wavelengths(v);if(n===3&&v.byteLength>=8&&v.byteLength%8===0){const k=v.byteLength-8;log('BB03 candidate model '+v.getInt32(k+4,true)+' · PAR factor '+v.getFloat32(k,true))}}catch(e){check();log('BB0'+n+' '+e.message)}}
  }catch(e){check();log('Calibration unavailable · '+e.message)}
  $('cal').textContent=(axis?'Estimated wavelength from BB01':'Pixel axis')+' · Raw plot';
  data.addEventListener('characteristicvaluechanged',notify);await limit(data.startNotifications());check();
- live=true;busy=false;ui();note('Subscribed to AA01. Choose exposures and confirm the sensor is covered.')
- }catch(e){if(token===epoch)disconnect('Connection failed · '+e.message,true)}
+ live=true;busy=false;ui();
+ $('device').textContent=(d.name||'Unnamed device')+' · Measurement service verified';
+ if(axis)$('cal').textContent='288 pixels · '+axis[0].toFixed(1)+'–'+axis.at(-1).toFixed(1)+' nm';
+ note('Subscribed to AA01. Open Dark to scan the covered sensor.')
+ }catch(e){if(token===epoch){
+ if(!dev){busy=false;ui();note('Picker closed · '+(e.message||e.name)+'. Try a different Bluetooth search mode.')}
+ else disconnect('Connection failed · '+e.message,true)
+ }}
 };
 async function write(ch,bytes){
  if(ch.properties?.writeWithoutResponse&&!ch.properties.write&&ch.writeValueWithoutResponse)return limit(ch.writeValueWithoutResponse(bytes));
@@ -393,7 +416,7 @@ const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
 function ui(){
  const selected=choices(),n=+$('n').value,total=n*selected.length;
  $('plan').textContent=total+' shots · '+(selected.reduce((a,b)=>a+b,0)*n/1000).toFixed(1)+' s exposure plus Bluetooth and settling time';
- $('connect').disabled=!dev&&(busy||!api);$('connect').textContent=dev?'Disconnect':'Connect';
+ $('picker').disabled=busy||!!dev;$('connect').disabled=!dev&&(busy||!api);$('connect').textContent=dev?'Disconnect':'Connect';
  $('demo').disabled=busy||!!dev;$('scan').disabled=busy||!live||!$('covered').checked||!selected.length||!Number.isInteger(n)||n<10||n>200;
  const auto=$('time').value==='auto',ready=times.filter(ms=>frames.filter(f=>f.kind==='dark'&&f.ms===ms).length>=10);
  $('hint').textContent=!live?'Connect to take a new measurement.':$('covered').checked?'Uncover the sensor and clear the checkbox under Dark.':!ready.length?'Complete a dark scan first.':('Ready · '+ready.join(', ')+' ms. Auto saves trial frames and targets ≤80% of full scale.');
